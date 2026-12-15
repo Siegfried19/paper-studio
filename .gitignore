@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+
+# Local only, not for the public repository: the assistant's notes about one person's setup, and the
+# early interface mockup, which was laid out with the text of an unpublished paper.
+CLAUDE.md
+mockup/
+.claude/
