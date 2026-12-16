@@ -47,7 +47,7 @@ def read(path: Path) -> tuple[str, str, str]:
         data = path.read_bytes()
     except FileNotFoundError:
         return "", "\n", MISSING
-    text = data.decode("utf-8")
+    text = data.decode("utf-8-sig")      # a BOM (some Windows editors add one) is dropped, not shown
     newline = "\r\n" if "\r\n" in text else "\n"
     return text.replace("\r\n", "\n"), newline, hashlib.sha1(data).hexdigest()[:16]
 

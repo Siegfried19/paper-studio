@@ -52,6 +52,37 @@ const T = {
     titleEmpty: '(no title)', emptyBlock: '(empty)', notes: 'Notes',
   },
 };
+// Overleaf
+Object.assign(T.zh, {
+  addHint: '贴这台电脑上论文文件夹的路径',
+  vcsNone: '还没接上 Overleaf', vcsSame: '和 Overleaf 一样', vcsLocal: '本地改了 {0} 处没推上去',
+  vcsBehind: 'Overleaf 上有新的', vcsBoth: '本地改了 {0} 处 · Overleaf 上也有新的',
+  connect: '接上 Overleaf', connectTitle: '把这一篇接上 Overleaf',
+  connectHint: '贴这篇在 Overleaf 上的项目链接（打开项目时浏览器地址栏里 https://www.overleaf.com/project/… 那一串）。这台电脑上的中文文件夹不会传上去，合作者看不到。',
+  connectGo: '接上', pulling: '在拉…', pushing: '在推…', pulled: '已经从 Overleaf 拉下来', pushed: '已经推上 Overleaf',
+  loginTitle: 'Overleaf 要令牌',
+  loginHint: '在 Overleaf 账号设置 → Git Integration 里生成一个令牌，贴在这里。这台电脑会记住它，以后不再问。',
+  loginGo: '存好，接着做', cancel: '先不动',
+  conflictsTitle: '两边改了同一个文件',
+  conflictsHint: '你这边和 Overleaf 上都改了下面这些文件。每个文件挑一边留下。现在两边的内容都还在，没挑完不会合并。',
+  mine: '留我这边的', theirs: '留 Overleaf 上的', gone: '（这一边删掉了这个文件）', resolveGo: '按选的合并',
+  lastSync: '上次和 Overleaf 同步 {0}', unpushed: '本地有 {0} 处没推上去', neverSynced: '接上了，还没同步过',
+});
+Object.assign(T.en, {
+  addHint: 'Paste the path of a paper folder on this computer',
+  vcsNone: 'Not connected to Overleaf', vcsSame: 'Same as Overleaf', vcsLocal: '{0} changes here not pushed',
+  vcsBehind: 'New changes on Overleaf', vcsBoth: '{0} changes here · new changes on Overleaf too',
+  connect: 'Connect Overleaf', connectTitle: 'Connect this paper to Overleaf',
+  connectHint: "Paste the link of this paper's Overleaf project (the https://www.overleaf.com/project/… address of the open project). The Chinese folder on this computer is never sent; collaborators cannot see it.",
+  connectGo: 'Connect', pulling: 'Pulling…', pushing: 'Pushing…', pulled: 'Pulled from Overleaf', pushed: 'Pushed to Overleaf',
+  loginTitle: 'Overleaf needs a token',
+  loginHint: 'Create a token in Overleaf: Account Settings → Git Integration, and paste it here. This computer remembers it.',
+  loginGo: 'Save and go on', cancel: 'Not now',
+  conflictsTitle: 'The same file was changed on both sides',
+  conflictsHint: 'These files were changed both here and on Overleaf. Pick which version to keep for each. Both versions are still there; nothing is merged until every file has a pick.',
+  mine: 'Keep mine', theirs: 'Keep Overleaf’s', gone: '(this side deleted the file)', resolveGo: 'Merge as picked',
+  lastSync: 'Last synced with Overleaf {0}', unpushed: '{0} changes here not pushed', neverSynced: 'Connected, not synced yet',
+});
 let lang = localStorage.getItem('ps-lang') === 'en' ? 'en' : 'zh';
 function t(k, ...a) {
   let s = (T[lang][k] ?? T.zh[k] ?? k);
@@ -212,10 +243,23 @@ function renderTop() {
     const base = `#/p/${encodeURIComponent(S.paper.id)}/`;
     for (const [v, k] of [['outline', 'outline'], ['para', 'paras'], ['latex', 'latex']])
       tabs.append(h('a', { class: 'tab' + (S.route.view === v ? ' on' : ''), href: base + v }, t(k)));
-    sync.append(
-      h('button', { class: 'btn', disabled: true, title: t('notYetSync') }, t('pull')),
-      h('button', { class: 'btn', disabled: true, title: t('notYetSync') }, t('push')),
-      h('button', { class: 'btn primary', disabled: true, title: t('notYetLatex') }, t('compile')));
+    const v = S.paper.vcs || {};
+    if (!v.connected) {
+      sync.append(h('span', { class: 'pill none' }, t('vcsNone')),
+        h('button', { class: 'btn', onclick: openConnect }, t('connect')));
+    } else {
+      const local = v.changed.length + v.ahead;
+      const [cls, text] = local && v.behind ? ['follow', t('vcsBoth', local)] : local ? ['follow', t('vcsLocal', local)]
+        : v.behind ? ['blue', t('vcsBehind')] : ['match', t('vcsSame')];
+      const busy = S.vcsBusy;
+      sync.append(h('span', { class: 'pill ' + cls, title: v.last_fetch_text ? t('lastSync', v.last_fetch_text) : '' }, text),
+        h('button', { class: 'btn', disabled: !!busy, onclick: () => doVcs('pull') }, busy === 'pull' ? t('pulling') : t('pull')),
+        h('button', { class: 'btn', disabled: !!busy, onclick: () => doVcs('push') }, busy === 'push' ? t('pushing') : t('push')));
+    }
+    sync.append(h('button', { class: 'btn primary', disabled: !S.paper.tex, title: S.paper.tex ? 'Ctrl+Enter' : t('noTexShort'), onclick: () => {
+      if (S.route.view === 'latex' && S.tex) S.tex.compile();
+      else { S.compileOnOpen = true; location.hash = `#/p/${encodeURIComponent(S.paper.id)}/latex`; }
+    } }, t('compile')));
   }
   const s = $('#saved');
   if (S.savedAt && s.classList.contains('on')) s.textContent = t('saved', S.savedAt);
@@ -231,11 +275,18 @@ async function render(keepScroll = false) {
     S.paper = S.route.pid ? S.papers.find(p => p.id === S.route.pid) || null : null;
     if (S.route.pid && !S.paper) { location.hash = '#/'; return; }
     renderTop();
+    // opening a paper pulls from Overleaf once, so what is shown starts from the latest
+    if (S.paper && S.paper.id !== S.pulledFor && S.paper.vcs && S.paper.vcs.connected) {
+      S.pulledFor = S.paper.id;
+      setTimeout(() => doVcs('pull', {}, true), 0);
+    }
     S.viewFiles = [];
+    S.alsoFile = null;
+    S.tex = null;
     let node;
     if (!S.paper) node = await viewHome();
     else if (S.route.view === 'para') node = await viewPara(S.route.arg);
-    else if (S.route.view === 'latex') node = h('div', { class: 'latex-later' }, t('latexLater'));
+    else if (S.route.view === 'latex') node = await viewLatex(S.route.arg);
     else node = await viewOutline();
     $('#view').replaceChildren(node);
   } catch (err) {
@@ -243,6 +294,107 @@ async function render(keepScroll = false) {
   }
   const sc = $('#view .main') || $('#view .scroll');
   if (sc && top) sc.scrollTop = top;
+}
+
+// ------------------------------------------------------------------ Overleaf: buttons and dialogs
+function homeSyncText(v) {
+  if (!v || !v.connected) return t('notSynced');
+  const local = v.changed.length + v.ahead;
+  const when = v.last_fetch_text ? t('lastSync', v.last_fetch_text) : t('neverSynced');
+  return local ? `${when} · ${t('unpushed', local)}` : when;
+}
+
+function modal(title, ...body) {
+  const box = h('div', { class: 'modal' }, h('h3', {}, title), ...body);
+  const bg = h('div', { class: 'modal-bg' }, box);
+  document.body.append(bg);
+  return () => bg.remove();
+}
+
+/* pull | push | connect | resolve. A missing token opens the token box and then tries again; a
+   conflict opens the conflict box. quiet: the automatic pull on opening a paper says nothing on success. */
+async function doVcs(opName, extra = {}, quiet = false) {
+  if (S.vcsBusy || !S.paper) return;
+  S.vcsBusy = opName;
+  renderTop();
+  let ok = false, after = null;
+  try {
+    const r = await api(`/api/p/${encodeURIComponent(S.paper.id)}/vcs`, { op: opName, ...extra });
+    S.paper.vcs = r;
+    ok = true;
+    if (!quiet) toast(opName === 'push' ? t('pushed') : t('pulled'));
+  } catch (e) {
+    if (e.status === 401) after = () => openLogin(() => doVcs(opName, extra, quiet));
+    else if (e.status === 409 && e.data && e.data.error === 'conflicts') after = () => openConflicts(e.data, opName);
+    else toast(t('error', e.message), true);
+  } finally {
+    S.vcsBusy = null;
+  }
+  if (after) after();
+  if (ok && !S.editing) await render(true); else renderTop();
+}
+
+function openConnect() {
+  const input = h('input', { class: 'wide', placeholder: 'https://www.overleaf.com/project/…', spellcheck: 'false' });
+  const err = h('div', { class: 'err' });
+  const go = h('button', { class: 'btn primary' }, t('connectGo'));
+  const close = modal(t('connectTitle'), h('p', {}, t('connectHint')), input, err,
+    h('div', { class: 'modal-act' }, h('button', { class: 'btn', onclick: () => close() }, t('cancel')), go));
+  go.onclick = async () => {
+    err.textContent = '';
+    go.disabled = true;
+    try {
+      S.paper.vcs = await api(`/api/p/${encodeURIComponent(S.paper.id)}/vcs`, { op: 'connect', link: input.value });
+      close();
+      S.pulledFor = S.paper.id;
+      render(true);
+    } catch (e) {
+      go.disabled = false;
+      if (e.status === 401) { close(); openLogin(openConnect); }
+      else err.textContent = e.message;
+    }
+  };
+  input.focus();
+}
+
+function openLogin(retry) {
+  const input = h('input', { class: 'wide', type: 'password', autocomplete: 'off', spellcheck: 'false' });
+  const err = h('div', { class: 'err' });
+  const go = h('button', { class: 'btn primary' }, t('loginGo'));
+  const close = modal(t('loginTitle'), h('p', {}, t('loginHint')), input, err,
+    h('div', { class: 'modal-act' }, h('button', { class: 'btn', onclick: () => close() }, t('cancel')), go));
+  go.onclick = async () => {
+    err.textContent = '';
+    try {
+      await api(`/api/p/${encodeURIComponent(S.paper.id)}/vcs`, { op: 'login', token: input.value });
+      input.value = '';
+      close();
+      retry();
+    } catch (e) { err.textContent = e.message; }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) go.click(); });
+  input.focus();
+}
+
+function openConflicts(data, thenOp) {
+  const picks = {};
+  const go = h('button', { class: 'btn primary', disabled: true }, t('resolveGo'));
+  const rows = data.both.map(f => {
+    const pane = (side, text) => h('label', { class: 'side' },
+      h('div', { class: 'side-hd' }, h('input', { type: 'radio', name: 'pick-' + f.file, onchange: () => {
+        picks[f.file] = side;
+        go.disabled = data.both.some(x => !picks[x.file]);
+      } }), ' ', t(side)),
+      h('pre', {}, text === null ? t('gone') : text));
+    return h('div', { class: 'conf' }, h('div', { class: 'conf-file' }, f.file), h('div', { class: 'sides' }, pane('mine', f.mine), pane('theirs', f.theirs)));
+  });
+  const close = modal(t('conflictsTitle'), h('p', {}, t('conflictsHint')), ...rows,
+    h('div', { class: 'modal-act' }, h('button', { class: 'btn', onclick: () => close() }, t('cancel')), go));
+  go.onclick = async () => {
+    close();
+    await doVcs('resolve', { picks });
+    if (thenOp === 'push') await doVcs('push');
+  };
 }
 
 // ------------------------------------------------------------------ home
@@ -253,7 +405,7 @@ async function viewHome() {
       h('div', { class: 's-title' }, p.title || '')),
     h('div', { class: 's-info' },
       h('div', {}, h('code', {}, p.path)),
-      h('div', {}, p.exists ? t('notSynced') : t('folderGone'),
+      h('div', {}, !p.exists ? t('folderGone') : homeSyncText(p.vcs),
         ' · ', h('a', { href: '#', onclick: async e => {
           e.preventDefault();
           if (!confirm(t('removeAsk', p.name))) return;
@@ -463,11 +615,16 @@ async function viewPara(fileArg) {
 setInterval(async () => {
   if (!S.paper || document.hidden || !S.viewFiles.length) return;
   let v;
-  try { v = await api(`/api/p/${encodeURIComponent(S.paper.id)}/versions`); } catch { return; }
+  const also = S.alsoFile ? `?also=${encodeURIComponent(S.alsoFile)}` : '';
+  try { v = await api(`/api/p/${encodeURIComponent(S.paper.id)}/versions${also}`); } catch { return; }
   const changed = S.viewFiles.filter(f => (v[f] || 'missing') !== (S.known[f] || 'missing'));
   if (!changed.length) return;
   if (S.editing) {
     if (changed.includes(S.editing.file) && !S.editing.warned) { S.editing.warned = true; toast(t('extChangedEditing'), true); }
+    return;
+  }
+  if (S.tex && S.route.view === 'latex') {                // reload the open file in place, keep the caret
+    if (await S.tex.reload()) toast(t('reloaded'));
     return;
   }
   await render(true);
@@ -480,5 +637,11 @@ $('#lang').addEventListener('click', () => {
   localStorage.setItem('ps-lang', lang);
   if (!S.editing) render(true); else renderTop();
 });
-window.addEventListener('hashchange', () => { if (!S.editing) render(); });
-render();
+window.addEventListener('hashchange', async () => {
+  if (S.tex && S.tex.dirty) await S.tex.flush();          // leaving the LaTeX editor: save first
+  if (S.tex && S.tex.dirty) return;                        // could not save (conflict shown): stay
+  if (S.tex) S.editing = null;
+  if (!S.editing) render();
+});
+// start once every script (latex.js comes after this one) has run
+document.addEventListener('DOMContentLoaded', () => render());

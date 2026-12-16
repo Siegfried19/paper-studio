@@ -22,10 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from studio import files, markdown, registry, section
+from studio import files, latex, markdown, registry, section, vcs
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE / "web"
+mimetypes.add_type("text/javascript", ".mjs")      # pdf.js comes as ES modules; not every system knows .mjs
+mimetypes.add_type("image/vnd.microsoft.icon", ".ico")
 DEFAULT_PORT = 7838
 
 OUTLINE_SKELETON = """# （论文题目）
@@ -78,11 +80,18 @@ def api_get(path: str, query: dict) -> dict | list:
     parts = [unquote(x) for x in path.strip("/").split("/")]
     # /api/papers
     if parts == ["api", "papers"]:
-        return registry.papers()
+        out = registry.papers()
+        tex = bool(latex.latexmk())
+        for p in out:
+            p["vcs"] = _vcs_status(p) if p["exists"] else {"connected": False}
+            p["tex"] = tex
+        return out
     if len(parts) >= 4 and parts[:2] == ["api", "p"]:
         paper = _paper(parts[2])
         what = parts[3]
         q = {k: v[0] for k, v in query.items()}
+        if what == "vcs":
+            return _vcs_status(paper)
         if what == "md":
             rel = _rel(paper, q.get("file"))
             text, _, ver = files.read(files.inside(Path(paper["path"]), rel))
@@ -94,8 +103,40 @@ def api_get(path: str, query: dict) -> dict | list:
             return section.load_section(paper, _rel(paper, q.get("file")))
         if what == "versions":
             root = Path(paper["path"])
-            return {rel: files.version(files.inside(root, rel)) for rel in section.watched(paper)}
+            rels = section.watched(paper)
+            if q.get("also"):
+                rels.append(_rel(paper, q["also"]))
+            return {rel: files.version(files.inside(root, rel)) for rel in rels}
+        # the LaTeX page
+        if what == "tree":
+            return {"files": latex.tree(paper), "tex": bool(latex.latexmk())}
+        if what == "file":
+            rel = _rel(paper, q.get("path"))
+            if latex.kind(rel) != "text":
+                raise ApiError(400, {"error": f"不是文本文件：{rel}"})
+            text, newline, ver = files.read(files.inside(Path(paper["path"]), rel))
+            return {"path": rel, "version": ver, "text": text}
+        if what == "raw":
+            rel = _rel(paper, q.get("path"))
+            p = files.inside(Path(paper["path"]), rel)
+            if not p.is_file():
+                raise ApiError(404, {"error": f"没有这个文件：{rel}"})
+            return Raw(p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+        if what == "pdf":
+            p = latex.pdf_path(paper, _rel(paper, q.get("main")))
+            if not p.is_file():
+                raise ApiError(404, {"error": "还没有编译过"})
+            return Raw(p.read_bytes(), "application/pdf")
+        if what == "pdfinfo":
+            return latex.last_pdf(paper, _rel(paper, q.get("main")))
     raise ApiError(404, {"error": f"没有这个地址：{path}"})
+
+
+class Raw:
+    """A response that is a file's bytes, not JSON."""
+
+    def __init__(self, data: bytes, ctype: str):
+        self.data, self.ctype = data, ctype
 
 
 def api_post(path: str, body: dict) -> dict | list:
@@ -111,7 +152,55 @@ def api_post(path: str, body: dict) -> dict | list:
     if len(parts) == 4 and parts[:2] == ["api", "p"] and parts[3] == "op":
         paper = _paper(parts[2])
         return do_op(paper, body)
+    if len(parts) == 4 and parts[:2] == ["api", "p"] and parts[3] == "vcs":
+        paper = _paper(parts[2])
+        return do_vcs(paper, body)
+    if len(parts) == 4 and parts[:2] == ["api", "p"] and parts[3] == "compile":
+        paper = _paper(parts[2])
+        try:
+            return latex.compile(paper, _rel(paper, body.get("main")), str(body.get("engine") or "pdflatex"))
+        except ValueError as e:
+            raise ApiError(400, {"error": str(e)})
     raise ApiError(404, {"error": f"没有这个地址：{path}"})
+
+
+def _vcs_status(paper: dict) -> dict:
+    try:
+        st = vcs.status(Path(paper["path"]))
+    except vcs.GitError as e:
+        return {"connected": False, "error": str(e)}
+    st["last_fetch_text"] = vcs.last_fetch_text(st.get("last_fetch"))
+    return st
+
+
+def do_vcs(paper: dict, b: dict) -> dict:
+    """Overleaf: connect | pull | push | resolve | login. Runs under the same lock as every save, so
+    a merge never interleaves with a save from the page."""
+    op = b.get("op")
+    root = Path(paper["path"])
+    try:
+        with files.LOCK:
+            if op == "login":
+                vcs.save_login(str(b.get("token", "")), root)
+                return {"ok": True}
+            if op == "connect":
+                st = vcs.connect(root, str(b.get("link", "")))
+            elif op == "pull":
+                st = vcs.pull(root)
+            elif op == "push":
+                st = vcs.push(root)
+            elif op == "resolve":
+                st = vcs.resolve(root, dict(b.get("picks") or {}))
+            else:
+                raise ApiError(400, {"error": f"不认识的操作：{op}"})
+        st["last_fetch_text"] = vcs.last_fetch_text(st.get("last_fetch"))
+        return st
+    except vcs.NeedLogin as e:
+        raise ApiError(401, {"error": "login", "detail": str(e)[-300:]})
+    except vcs.Conflicts as c:
+        raise ApiError(409, {"error": "conflicts", "files": c.files, "both": vcs.theirs_and_mine(root, c.files)})
+    except (vcs.GitError, ValueError) as e:
+        raise ApiError(400, {"error": str(e)[-600:]})
 
 
 def do_op(paper: dict, b: dict) -> dict:
@@ -123,6 +212,12 @@ def do_op(paper: dict, b: dict) -> dict:
             start, end, text = int(b["start"]), int(b["end"]), str(b.get("text", ""))
             ver = files.edit(root, rel, b.get("version"), lambda old: markdown.replace_lines(old, start, end, text))
             return {"versions": {rel: ver}}
+        if op == "write_file":
+            rel = _rel(paper, b.get("file"))
+            if latex.kind(rel) != "text":
+                raise ApiError(400, {"error": f"不是文本文件：{rel}"})
+            text = str(b.get("text", ""))
+            return {"versions": {rel: files.edit(root, rel, b.get("version"), lambda old: text)}}
         if op == "create_outline":
             rel = f"{paper['zh_dir']}/outline.md"
             if files.version(files.inside(root, rel)) != files.MISSING:
@@ -155,8 +250,8 @@ def do_op(paper: dict, b: dict) -> dict:
 class Handler(BaseHTTPRequestHandler):
     server_version = "PaperStudio/0.1"
 
-    def log_message(self, fmt, *args):  # quiet: only errors
-        if args and str(args[1]).startswith(("4", "5")):
+    def log_message(self, fmt, *args):  # quiet: only errors (and none when there is no console)
+        if sys.stderr and args and str(args[1]).startswith(("4", "5")):
             sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
 
     # -- guards
@@ -188,7 +283,10 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path.startswith("/api/"):
             try:
-                return self._json(200, api_get(url.path, parse_qs(url.query)))
+                res = api_get(url.path, parse_qs(url.query))
+                if isinstance(res, Raw):
+                    return self._send(200, res.data, res.ctype)
+                return self._json(200, res)
             except ApiError as e:
                 return self._json(e.status, e.payload)
             except Exception as e:  # noqa: BLE001 — report, do not crash the server
@@ -220,16 +318,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"error": f"{type(e).__name__}: {e}"})
 
 
-def serve(port: int, open_browser: bool) -> None:
+def serve(port: int | None, open_browser: bool) -> None:
+    """No --port: 7838, or the next free one of the 20 after it. --port given: that port or nothing,
+    so a tunnel or shortcut that points at it never ends up at a different server."""
+    candidates = [port] if port else range(DEFAULT_PORT, DEFAULT_PORT + 20)
     httpd = None
-    for p in range(port, port + 20):
+    for p in candidates:
         try:
             httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler)
             break
         except OSError:
             continue
     if httpd is None:
-        sys.exit(f"ports {port}-{port + 19} are all taken")
+        sys.exit(f"port {port} is taken" if port else f"ports {DEFAULT_PORT}-{DEFAULT_PORT + 19} are all taken")
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
     print(f"Paper Studio: {url}   (Ctrl+C to stop)", flush=True)
     if open_browser:
@@ -256,7 +357,7 @@ def main(argv=None) -> None:
     m.add_argument("folder")
     m.add_argument("zh_file", help="e.g. zh/01_introduction.md")
     m.add_argument("id", help="e.g. intro-2")
-    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
+    ap.add_argument("--port", type=int, default=None, help=f"exactly this port (default: {DEFAULT_PORT} or the next free one)")
     ap.add_argument("--no-browser", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "add":

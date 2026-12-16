@@ -16,6 +16,14 @@ python3 server.py            # Windows 上：python server.py
 
 要求：Python 3.8 以上，不用装别的包。
 
+不写 `--port` 时用 7838，被占了就往后找空的；写了 `--port` 就只用那一个，被占了就退出。
+
+**从另一台电脑打开同一份**：程序只听本机，所以用 ssh 隧道把端口接过去，两台看的就是同一份文件：
+
+```bash
+ssh -N -L 7838:127.0.0.1:7838 <跑着程序的那台>   # 然后在这台的浏览器里开 http://127.0.0.1:7838/
+```
+
 ## 几页
 
 | 页 | 做什么 |
@@ -23,7 +31,7 @@ python3 server.py            # Windows 上：python server.py
 | 首页 | 这台电脑上的几篇论文，一篇一条；加一篇、从列表拿掉（硬盘上的文件不动） |
 | 大纲 | `zh/outline.md` 一块一块地显示（标题、段落、列表、表格）。点一下就能改，停手一秒自动存，Esc 撤回 |
 | 逐段 | 一节一页：每一段左边中文、中间英文 LaTeX、右边批注。中文改了以后那段标成“要跟着改”；英文对完中文点“标成对上了” |
-| LaTeX 和 PDF | 还没做 |
+| LaTeX 和 PDF | 左边论文文件夹里的文件，中间编辑器，右边编译出来的 PDF。见下面“LaTeX 和 PDF” |
 
 右上角一个按钮切换界面的语言（默认中文）。只切程序自己的字，论文里写的东西照原样。
 
@@ -47,15 +55,44 @@ python3 server.py            # Windows 上：python server.py
 
 不在页面上也能标对上：`python3 server.py match <文件夹> zh/01_introduction.md intro-2`。
 
+## 和 Overleaf 同步
+
+论文文件夹可以接上 Overleaf 上的项目（走 Overleaf 的 Git 集成）：页面顶上“接上 Overleaf”，贴项目链接。接上以后文件夹就是那个项目在本机的副本，顶上两个按钮：
+
+- **↓ 拉下来**：把 Overleaf 上的新改动（包括合作者在网页上改的）拿下来。打开一篇论文时先自动拉一次。
+- **↑ 推上去**：先拉，再把这边的改动送上去。
+
+两边改了同一个文件，就停下来把两边并排给你看，每个文件挑一边留下；挑完以前什么都不合并，两边的内容都还在。
+
+**中文文件夹、`paper-studio.json`、临时文件从不上传**：它们写在 `.git/info/exclude` 里，这个文件只在本机，不会传到 Overleaf，合作者看不到这些文件，也看不到排除了什么。
+
+**登录**：用 Overleaf 的 Git 令牌（账号设置 → Git Integration 里生成；一个令牌管所有项目，一年后过期）。第一次同步时页面会要，贴一次，交给这台电脑的 git 凭据保管（Windows 上是系统的凭据管理器；别的系统没设的话用 git 自己的 `store`），以后不再问。令牌不写进论文文件夹，也不写进程序的设置。
+
+要求：电脑上装了 git。
+
+## LaTeX 和 PDF
+
+- **文件**：论文文件夹里的文件（藏起来的 `.git` 之类不列）。带“主文件”的是有 `\documentclass` 的那几个；文本文件点开在中间改，图片和 PDF 在右边看。
+- **编辑器**：LaTeX 上色、行号、自动换行。停手一秒自动存，`Ctrl+S` 马上存，`Ctrl+Enter` 存好再编译，`Ctrl+Z` 撤回，`Ctrl+F` 用浏览器自己的查找。存的时候和别处一样先对版本：文件在外面改过就不盖，改的内容留在框里；没改过就自动载入新的，光标不动。
+- **编译**：用这台电脑的 TeX（`latexmk`，默认 pdfLaTeX，和 Overleaf 一样），在“编译哪个”里挑主文件。编译出来的东西（`.aux`、`.log`、PDF）都放在论文文件夹外面的缓存里，不会多出文件、也不会传到 Overleaf：Windows 上 `%LOCALAPPDATA%\paper-studio\build\`，macOS `~/Library/Caches/paper-studio/build/`，别的 `~/.cache/paper-studio/build/`。编译完下面一行写几页、几个错误、几个警告；点错误跳到那个文件的那一行。
+- **PDF**：用 pdf.js 画（`web/vendor/pdfjs/`，Apache 2.0）。先画眼前那几页，其余的在后面接着画；重新编译、换文件以后停在原来看的地方。可以放大缩小，也可以在新标签页打开。
+
+要求：编译要装 TeX（TeX Live、MiKTeX 或 MacTeX，带 `latexmk`）。没装的电脑照样能改、能看上次编译的 PDF，“编译”是灰的。
+
 ## 安全
 
 只听 `127.0.0.1`；`Host` 不是本机的请求、`Origin` 不是这个页面的 POST 一律拒绝；只读写列表上那几个论文文件夹里面的文件。保存先写临时文件再换上去，文件原来的换行（CRLF 或 LF）保持不变。
 
 ## 往下做
 
-1. **和 Overleaf 同步**：走 Overleaf 的 Git 集成，两个按钮“拉下来”“推上去”；两边改了同一处就停下来并排给人挑，不自动合并。登录用 Overleaf 的 Git 令牌（账号设置里生成，一个令牌管所有项目，一年后过期）：每台电脑第一次同步时填一次，交给系统自己的凭据保管，不写进任何文件。打开一篇时先自动拉一次。
-2. **LaTeX 和 PDF**：改 .tex、用本机的 TeX 编译、看 PDF。编辑器和 PDF 预览打算照 [Local-overleaf](https://github.com/aboutberlin/Local-overleaf)（MIT）的做法。
-3. **在 Windows 上双击就能开**的启动脚本。
+1. **中文那一层在几台电脑之间同步**：放进一个私有的 git 仓库，和 Overleaf 一起拉、一起推。
+2. **从 PDF 跳回源文件**（SyncTeX，编译时已经生成了 `.synctex.gz`）。
+
+（编辑、编译、看 PDF 这一块的想法来自 [Local-overleaf](https://github.com/aboutberlin/Local-overleaf)。）
+
+## 在 Windows 上
+
+`tools\windows\make_shortcut.ps1` 在桌面上放一个快捷方式（图标是 `web/favicon.ico`）；双击它跑 `tools\windows\start.vbs` → `start.ps1`：没在跑就在后台起服务（用 `pythonw`，不出窗口），再开浏览器。用哪个 Python 可以写在 `%APPDATA%\paper-studio\python.txt` 里（PATH 上第一个不一定是想要的那个）。
 
 ## 测试
 
