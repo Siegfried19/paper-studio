@@ -26,7 +26,7 @@ const T = {
     extChanged: '文件在外面改过（可能是 Claude），已经重新载入', extChangedEditing: '你正在改的这个文件在外面也改了，存的时候会先对一下',
     conflict: '没存上：这个文件在外面改过。你改的在下面，先复制出来，再载入新的。', loadNew: '载入新的',
     latexLater: '改 .tex、编译、看 PDF 还没做，排在接上 Overleaf 之后。', error: '出错了：{0}',
-    titleEmpty: '（没有标题）', emptyBlock: '（空）', notes: '说明',
+    titleEmpty: '（没有标题）', emptyBlock: '（空）', notes: '说明', notesCount: '{0}（{1} 行）',
   },
   en: {
     brand: 'Paper Studio', papersOn: '{0} papers on this computer', myPapers: 'My papers', open: 'Open',
@@ -49,7 +49,7 @@ const T = {
     extChanged: 'A file was changed outside (maybe by Claude) and has been reloaded', extChangedEditing: 'The file you are editing was changed outside too; it will be checked when saving',
     conflict: 'Not saved: the file was changed outside. Your text is below; copy it, then load the new version.', loadNew: 'Load the new version',
     latexLater: 'Editing .tex, compiling and the PDF are not built yet; they come after the Overleaf connection.', error: 'Error: {0}',
-    titleEmpty: '(no title)', emptyBlock: '(empty)', notes: 'Notes',
+    titleEmpty: '(no title)', emptyBlock: '(empty)', notes: 'Notes', notesCount: '{0} ({1} lines)',
   },
 };
 // Overleaf
@@ -556,10 +556,22 @@ async function viewPara(fileArg) {
       if (row) row.scrollIntoView({ block: 'center' });
     } }, t('addPara'))));
   if (d.notes) {
-    const shown = d.notes.text.split('\n').map(l => l.replace(/^\s*>\s?/, '')).join('\n');
-    const notes = h('div', { class: 'notes quote', html: inline(shown).replace(/\n/g, '<br>') });
-    editable(notes, { raw: () => d.notes.text, file: d.file, save: lineEditor(d.file, d.notes.start, d.notes.end) });
-    main.append(notes);
+    // Shut unless opened before (one choice for every section, kept in the browser). The notes themselves
+    // are only drawn while open, and only this button opens or shuts them.
+    const shown = d.notes.text.split('\n').map(l => l.replace(/^\s*>\s?/, ''));
+    const open = localStorage.getItem('ps-notes-open') === '1';
+    main.append(h('button', { class: 'notes-hd', 'aria-expanded': String(open), onclick: async () => {
+      localStorage.setItem('ps-notes-open', open ? '0' : '1');
+      if (S.editing) return;                 // an edit is open: no redraw under it; the redraw that ends it reads the choice
+      await render(true);
+      const hd = $('#view .notes-hd');       // the page was redrawn: put the keyboard back on the new button
+      if (hd) hd.focus();
+    } }, open ? '▾ ' + t('notes') : '▸ ' + t('notesCount', t('notes'), shown.filter(l => l.trim()).length)));
+    if (open) {
+      const notes = h('div', { class: 'notes quote', html: inline(shown.join('\n')).replace(/\n/g, '<br>') });
+      editable(notes, { raw: () => d.notes.text, file: d.file, save: lineEditor(d.file, d.notes.start, d.notes.end) });
+      main.append(notes);
+    }
   }
   main.append(h('div', { class: 'colhead' }, h('div', {}, t('zhFirst')), h('div', {}, t('enLatex')), h('div', {}, t('comments'))));
 
