@@ -100,16 +100,14 @@ class ServerTest(unittest.TestCase):
         return paper
 
     def test_4_overleaf_copy_in_a_subfolder(self):
-        """The LaTeX page sees only the subfolder; the outline, the sections and the notes are read
-        from the paper folder around it."""
+        """The LaTeX page sees only the subfolder; the outline and the sections are read from the paper
+        folder around it. Other files beside the subfolder (here: notes/) are nobody's business."""
         paper = self._paper_with_subfolder("paper2")
         (paper / "overleaf/en").mkdir(parents=True)
         (paper / "overleaf/main.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
         st, p = self.req("POST", "/api/papers", {"path": str(paper)})
         self.assertEqual((st, p["overleaf_dir"], p["tex_dir"]), (200, "overleaf", "overleaf/en"))
         pid = p["id"]
-        st, listed = self.req("GET", "/api/papers")
-        self.assertTrue([x for x in listed if x["id"] == pid][0]["has_notes"])
         # the LaTeX page: paths are relative to the Overleaf copy, and nothing beside it is reachable
         st, tree = self.req("GET", f"/api/p/{pid}/tree")
         self.assertEqual([f["path"] for f in tree["files"]], ["main.tex"])
@@ -122,14 +120,11 @@ class ServerTest(unittest.TestCase):
         self.assertFalse((paper / "main.tex").exists())
         self.assertEqual(self.req("GET", f"/api/p/{pid}/file?path=../notes/claims.md")[0], 400)
         self.assertEqual(self.req("POST", f"/api/p/{pid}/op", {"op": "write_file", "file": "../zh/x.md", "text": "x"})[0], 400)
-        # the notes page and the outline: paths relative to the paper folder
-        st, notes = self.req("GET", f"/api/p/{pid}/notes")
-        self.assertEqual(notes, [{"file": "notes/claims.md", "title": "What to show"},
-                                 {"file": "notes/survey/one.md", "title": "one"}])
-        st, d = self.req("GET", f"/api/p/{pid}/md?file=notes/claims.md")
-        self.assertEqual((st, [b["type"] for b in d["blocks"]]), (200, ["h", "table"]))
+        # the outline: its path is relative to the paper folder
+        st, d = self.req("GET", f"/api/p/{pid}/md?file=zh/outline.md")
+        self.assertEqual((st, d["exists"]), (200, True))
         st, v = self.req("GET", f"/api/p/{pid}/versions?also=main.tex")
-        self.assertTrue({"zh/outline.md", "notes/claims.md", "notes/survey/one.md", "main.tex"} <= set(v), v)
+        self.assertTrue({"zh/outline.md", "main.tex"} <= set(v), v)
         self.assertNotEqual(v["main.tex"], "missing")
         st, vs = self.req("GET", f"/api/p/{pid}/vcs")
         self.assertFalse(vs["connected"])

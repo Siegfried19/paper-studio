@@ -11,7 +11,6 @@ const T = {
     add: '加', remove: '从列表拿掉', removeAsk: '把“{0}”从列表拿掉？硬盘上的文件不动。',
     notSynced: '还没接上 Overleaf', folderGone: '文件夹不在了', noPapers: '还没有论文。',
     outline: '大纲', paras: '逐段', latex: 'LaTeX 和 PDF',
-    tabNotes: '材料', notesHd: '材料', noNotes: '材料的文件夹里还没有 Markdown 文件。',
     saved: '已存 {0}', saving: '在存…', pull: '↓ 拉下来', push: '↑ 推上去', compile: '编译',
     notYetSync: '接上 Overleaf 以后才能用（下一步做）', notYetLatex: '编译和看 PDF 还没做',
     savedIn: '这一页存在', sameCopy: '· 你在这里改、Claude 直接改文件，都是这一份',
@@ -35,7 +34,6 @@ const T = {
     add: 'Add', remove: 'Take off the list', removeAsk: 'Take "{0}" off the list? Nothing on disk is touched.',
     notSynced: 'Not connected to Overleaf yet', folderGone: 'Folder is gone', noPapers: 'No papers yet.',
     outline: 'Outline', paras: 'Paragraphs', latex: 'LaTeX & PDF',
-    tabNotes: 'Notes', notesHd: 'Notes', noNotes: 'No Markdown files in the notes folder yet.',
     saved: 'Saved {0}', saving: 'Saving…', pull: '↓ Pull', push: '↑ Push', compile: 'Compile',
     notYetSync: 'Available once Overleaf is connected (next step)', notYetLatex: 'Compiling and the PDF are not built yet',
     savedIn: 'This page is saved in', sameCopy: "· your edits here and Claude's edits to the file are one and the same copy",
@@ -243,9 +241,7 @@ function renderTop() {
   sync.replaceChildren();
   if (S.paper) {
     const base = `#/p/${encodeURIComponent(S.paper.id)}/`;
-    const views = [['outline', 'outline'], ['para', 'paras'], ['latex', 'latex']];
-    if (S.paper.has_notes) views.splice(2, 0, ['notes', 'tabNotes']);   // only for a paper that keeps notes
-    for (const [v, k] of views)
+    for (const [v, k] of [['outline', 'outline'], ['para', 'paras'], ['latex', 'latex']])
       tabs.append(h('a', { class: 'tab' + (S.route.view === v ? ' on' : ''), href: base + v }, t(k)));
     const v = S.paper.vcs || {};
     if (!v.connected) {
@@ -291,7 +287,6 @@ async function render(keepScroll = false) {
     if (!S.paper) node = await viewHome();
     else if (S.route.view === 'para') node = await viewPara(S.route.arg);
     else if (S.route.view === 'latex') node = await viewLatex(S.route.arg);
-    else if (S.route.view === 'notes') node = await viewNotes(S.route.arg);
     else node = await viewOutline();
     $('#view').replaceChildren(node);
   } catch (err) {
@@ -506,35 +501,13 @@ async function viewOutline() {
       h('button', { class: 'btn', onclick: async () => { await op({ op: 'create_outline' }); render(); } }, t('makeOutline'))));
     return h('div', { class: 'scroll' }, page);
   }
-  mdPage(page, file, d.blocks);
-  return h('div', { class: 'scroll' }, page);
-}
-
-/* A Markdown file drawn block by block into `page`; every "## " heading starts a card. */
-function mdPage(page, file, blocks) {
   page.append(h('div', { class: 'where' }, t('savedIn'), ' ', h('code', {}, file), ' ', t('sameCopy')));
   let box = page;
-  for (const b of blocks) {
+  for (const b of d.blocks) {
     if (b.type === 'h' && b.level === 2) { box = h('div', { class: 'card' }); page.append(box); }
     box.append(mdBlock(file, b));
   }
-}
-
-// ------------------------------------------------------------------ notes (the Markdown files of the notes folder)
-async function viewNotes(fileArg) {
-  const pid = encodeURIComponent(S.paper.id);
-  const list = await api(`/api/p/${pid}/notes`);
-  if (!list.length) return h('div', { class: 'scroll' }, h('div', { class: 'page' }, h('p', { class: 'blank' }, t('noNotes'))));
-  const file = list.some(n => n.file === fileArg) ? fileArg : list[0].file;
-  const d = await api(`/api/p/${pid}/md?file=${encodeURIComponent(file)}`);
-  S.known[file] = d.version;
-  S.viewFiles = [file];
-  const side = h('div', { class: 'side' }, h('h3', {}, t('notesHd')));
-  for (const n of list)
-    side.append(h('a', { class: 'sec-item' + (n.file === file ? ' on' : ''), href: `#/p/${pid}/notes/${encodeURIComponent(n.file)}` }, n.title));
-  const page = h('div', { class: 'page', style: 'width:min(1080px,calc(100% - 44px))' });
-  mdPage(page, file, d.blocks);
-  return h('div', { style: 'display:flex;flex:1;min-width:0' }, side, h('div', { class: 'scroll', style: 'min-width:0' }, page));
+  return h('div', { class: 'scroll' }, page);
 }
 
 // ------------------------------------------------------------------ paragraphs

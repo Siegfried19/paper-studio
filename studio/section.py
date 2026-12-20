@@ -380,38 +380,6 @@ def add_comment(paper: dict, pid: str, who: str, text: str) -> str:
     return files.edit(Path(paper["path"]), _comments_rel(paper), None, change)
 
 
-def note_files(paper: dict) -> list[str]:
-    """The Markdown files under the paper's notes folder (settings key "notes_dir"), as paths relative
-    to the paper folder. Hidden files and folders are left out."""
-    d = paper.get("notes_dir") or ""
-    if not d:
-        return []
-    root = Path(paper["path"]).resolve()
-    try:
-        folder = files.inside(root, d)
-    except files.OutsidePaper:
-        return []
-    if not folder.is_dir():
-        return []
-    out = []
-    for p in sorted(folder.rglob("*.md")):
-        rel = p.relative_to(root).as_posix()
-        if p.is_file() and not any(part.startswith(".") for part in rel.split("/")):
-            out.append(rel)
-    return out
-
-
-def list_notes(paper: dict) -> list[dict]:
-    """[{file, title}] for the notes page; the title is the file's first "# " line, or its name."""
-    root = Path(paper["path"])
-    out = []
-    for rel in note_files(paper):
-        title = next((l[2:].strip() for l in files.read(files.inside(root, rel))[0].splitlines()
-                      if l.startswith("# ")), "")
-        out.append({"file": rel, "title": title or Path(rel).stem})
-    return out
-
-
 def watched(paper: dict) -> list[str]:
     """The files a page may be showing, for the poll that notices changes made outside the page."""
     root = Path(paper["path"])
@@ -420,4 +388,4 @@ def watched(paper: dict) -> list[str]:
         folder = files.inside(root, d)
         if folder.is_dir():
             out += [f"{d}/{p.name}" for p in sorted(folder.glob(pat)) if p.is_file()]
-    return out + [n for n in note_files(paper) if n not in out]
+    return out

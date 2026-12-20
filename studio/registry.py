@@ -14,7 +14,6 @@ optional, all paths relative to the paper folder):
                   itself is the copy). Overleaf sync and the LaTeX page work inside it and nowhere else,
                   so with a subfolder nothing beside it can ever be sent to Overleaf.
   "tex_dir"       folder of the English section files (default "sections" inside the Overleaf copy)
-  "notes_dir"     folder of Markdown notes shown on the notes page (default "notes")
 The paper's title is the first "# " line of <zh_dir>/outline.md.
 """
 from __future__ import annotations
@@ -66,7 +65,6 @@ def settings(folder: Path) -> dict:
         od = ""                                         # the paper folder itself; never a path out of it
     s["overleaf_dir"] = od
     s.setdefault("tex_dir", f"{od}/sections" if od else "sections")
-    s.setdefault("notes_dir", "notes")
     return s
 
 
@@ -91,7 +89,7 @@ def papers() -> list[dict]:
     for p in _load_paths():
         folder = Path(p)
         s = settings(folder) if folder.is_dir() else {"name": folder.name, "zh_dir": "zh", "tex_dir": "sections",
-                                                      "overleaf_dir": "", "notes_dir": "notes"}
+                                                      "overleaf_dir": ""}
         pid = _slug(folder.name, taken)
         taken.add(pid)
         title = ""
@@ -103,7 +101,7 @@ def papers() -> list[dict]:
                     break
         out.append({"id": pid, "path": str(folder), "name": s["name"], "title": title,
                     "zh_dir": s["zh_dir"], "tex_dir": s["tex_dir"], "overleaf_dir": s["overleaf_dir"],
-                    "notes_dir": s["notes_dir"], "exists": folder.is_dir()})
+                    "exists": folder.is_dir()})
     return out
 
 

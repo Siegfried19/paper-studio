@@ -92,7 +92,6 @@ def api_get(path: str, query: dict) -> dict | list:
         for p in out:
             p["vcs"] = _vcs_status(p) if p["exists"] else {"connected": False}
             p["tex"] = tex
-            p["has_notes"] = bool(section.note_files(p)) if p["exists"] else False
         return out
     if len(parts) >= 4 and parts[:2] == ["api", "p"]:
         paper = _paper(parts[2])
@@ -109,8 +108,6 @@ def api_get(path: str, query: dict) -> dict | list:
             return section.list_sections(paper)
         if what == "section":
             return section.load_section(paper, _rel(paper, q.get("file")))
-        if what == "notes":
-            return section.list_notes(paper)
         if what == "versions":
             root = Path(paper["path"])
             out = {rel: files.version(files.inside(root, rel)) for rel in section.watched(paper)}
