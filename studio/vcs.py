@@ -1,8 +1,11 @@
-"""Keep a paper folder in step with its Overleaf project through Overleaf's Git integration.
+"""Keep the copy of an Overleaf project in step with Overleaf through Overleaf's Git integration.
 
-The paper folder is a git clone of the Overleaf project. What must never reach Overleaf — the Chinese
-folder, the program's own settings, temporary files — is listed in .git/info/exclude, which stays on
-this computer (an ordinary .gitignore would be pushed to Overleaf and seen by every collaborator).
+`folder` in every function here is that copy, a git clone of the Overleaf project. It is either the
+paper folder itself, or one subfolder of it (the paper's "overleaf_dir" setting): then the Chinese
+folder, the notes and everything else of the paper sit beside the clone and cannot reach Overleaf at
+all. Where the paper folder itself is the clone, what must never reach Overleaf — the Chinese folder,
+the program's own settings, temporary files — is listed in .git/info/exclude, which stays on this
+computer (an ordinary .gitignore would be pushed to Overleaf and seen by every collaborator).
 
     connect(folder, link)   turn the folder into a clone of the project at `link` (files already in the
                             folder are kept; a file that Overleaf also has must be identical)

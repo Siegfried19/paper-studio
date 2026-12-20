@@ -76,6 +76,13 @@ def _rel(paper: dict, rel: str | None) -> str:
     return rel
 
 
+def _tex(paper: dict) -> dict:
+    """The paper as the LaTeX page and Overleaf see it: rooted at the copy of the Overleaf project (the
+    paper folder itself, or its "overleaf_dir" subfolder). File paths on that page are relative to this
+    root, and nothing outside it can be listed, opened, compiled or sent to Overleaf from there."""
+    return dict(paper, path=str(registry.overleaf_root(paper)))
+
+
 def api_get(path: str, query: dict) -> dict | list:
     parts = [unquote(x) for x in path.strip("/").split("/")]
     # /api/papers
@@ -85,6 +92,7 @@ def api_get(path: str, query: dict) -> dict | list:
         for p in out:
             p["vcs"] = _vcs_status(p) if p["exists"] else {"connected": False}
             p["tex"] = tex
+            p["has_notes"] = bool(section.note_files(p)) if p["exists"] else False
         return out
     if len(parts) >= 4 and parts[:2] == ["api", "p"]:
         paper = _paper(parts[2])
@@ -101,34 +109,39 @@ def api_get(path: str, query: dict) -> dict | list:
             return section.list_sections(paper)
         if what == "section":
             return section.load_section(paper, _rel(paper, q.get("file")))
+        if what == "notes":
+            return section.list_notes(paper)
         if what == "versions":
             root = Path(paper["path"])
-            rels = section.watched(paper)
-            if q.get("also"):
-                rels.append(_rel(paper, q["also"]))
-            return {rel: files.version(files.inside(root, rel)) for rel in rels}
-        # the LaTeX page
+            out = {rel: files.version(files.inside(root, rel)) for rel in section.watched(paper)}
+            if q.get("also"):                           # the file open on the LaTeX page
+                tp = _tex(paper)
+                rel = _rel(tp, q["also"])
+                out[rel] = files.version(files.inside(Path(tp["path"]), rel))
+            return out
+        # the LaTeX page: everything here is inside the copy of the Overleaf project
+        tp = _tex(paper)
         if what == "tree":
-            return {"files": latex.tree(paper), "tex": bool(latex.latexmk())}
+            return {"files": latex.tree(tp), "tex": bool(latex.latexmk())}
         if what == "file":
-            rel = _rel(paper, q.get("path"))
+            rel = _rel(tp, q.get("path"))
             if latex.kind(rel) != "text":
                 raise ApiError(400, {"error": f"不是文本文件：{rel}"})
-            text, newline, ver = files.read(files.inside(Path(paper["path"]), rel))
+            text, newline, ver = files.read(files.inside(Path(tp["path"]), rel))
             return {"path": rel, "version": ver, "text": text}
         if what == "raw":
-            rel = _rel(paper, q.get("path"))
-            p = files.inside(Path(paper["path"]), rel)
+            rel = _rel(tp, q.get("path"))
+            p = files.inside(Path(tp["path"]), rel)
             if not p.is_file():
                 raise ApiError(404, {"error": f"没有这个文件：{rel}"})
             return Raw(p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
         if what == "pdf":
-            p = latex.pdf_path(paper, _rel(paper, q.get("main")))
+            p = latex.pdf_path(tp, _rel(tp, q.get("main")))
             if not p.is_file():
                 raise ApiError(404, {"error": "还没有编译过"})
             return Raw(p.read_bytes(), "application/pdf")
         if what == "pdfinfo":
-            return latex.last_pdf(paper, _rel(paper, q.get("main")))
+            return latex.last_pdf(tp, _rel(tp, q.get("main")))
     raise ApiError(404, {"error": f"没有这个地址：{path}"})
 
 
@@ -156,9 +169,9 @@ def api_post(path: str, body: dict) -> dict | list:
         paper = _paper(parts[2])
         return do_vcs(paper, body)
     if len(parts) == 4 and parts[:2] == ["api", "p"] and parts[3] == "compile":
-        paper = _paper(parts[2])
+        tp = _tex(_paper(parts[2]))
         try:
-            return latex.compile(paper, _rel(paper, body.get("main")), str(body.get("engine") or "pdflatex"))
+            return latex.compile(tp, _rel(tp, body.get("main")), str(body.get("engine") or "pdflatex"))
         except ValueError as e:
             raise ApiError(400, {"error": str(e)})
     raise ApiError(404, {"error": f"没有这个地址：{path}"})
@@ -166,7 +179,7 @@ def api_post(path: str, body: dict) -> dict | list:
 
 def _vcs_status(paper: dict) -> dict:
     try:
-        st = vcs.status(Path(paper["path"]))
+        st = vcs.status(registry.overleaf_root(paper))
     except vcs.GitError as e:
         return {"connected": False, "error": str(e)}
     st["last_fetch_text"] = vcs.last_fetch_text(st.get("last_fetch"))
@@ -175,15 +188,17 @@ def _vcs_status(paper: dict) -> dict:
 
 def do_vcs(paper: dict, b: dict) -> dict:
     """Overleaf: connect | pull | push | resolve | login. Runs under the same lock as every save, so
-    a merge never interleaves with a save from the page."""
+    a merge never interleaves with a save from the page. Git only ever runs in the copy of the Overleaf
+    project (registry.overleaf_root), never in the paper folder around it."""
     op = b.get("op")
-    root = Path(paper["path"])
+    root = registry.overleaf_root(paper)
     try:
         with files.LOCK:
             if op == "login":
-                vcs.save_login(str(b.get("token", "")), root)
+                vcs.save_login(str(b.get("token", "")), root if root.is_dir() else None)
                 return {"ok": True}
             if op == "connect":
+                root.mkdir(parents=True, exist_ok=True)     # a subfolder for the copy may not exist yet
                 st = vcs.connect(root, str(b.get("link", "")))
             elif op == "pull":
                 st = vcs.pull(root)
@@ -212,12 +227,13 @@ def do_op(paper: dict, b: dict) -> dict:
             start, end, text = int(b["start"]), int(b["end"]), str(b.get("text", ""))
             ver = files.edit(root, rel, b.get("version"), lambda old: markdown.replace_lines(old, start, end, text))
             return {"versions": {rel: ver}}
-        if op == "write_file":
-            rel = _rel(paper, b.get("file"))
+        if op == "write_file":                          # the LaTeX page's editor: inside the Overleaf copy
+            tp = _tex(paper)
+            rel = _rel(tp, b.get("file"))
             if latex.kind(rel) != "text":
                 raise ApiError(400, {"error": f"不是文本文件：{rel}"})
             text = str(b.get("text", ""))
-            return {"versions": {rel: files.edit(root, rel, b.get("version"), lambda old: text)}}
+            return {"versions": {rel: files.edit(Path(tp["path"]), rel, b.get("version"), lambda old: text)}}
         if op == "create_outline":
             rel = f"{paper['zh_dir']}/outline.md"
             if files.version(files.inside(root, rel)) != files.MISSING:

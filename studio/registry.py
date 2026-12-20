@@ -7,9 +7,15 @@ The list lives in the program's own settings folder, not in any paper:
 PAPER_STUDIO_HOME overrides the folder (the tests use it).
 
 A paper is a folder. Its own settings are in `paper-studio.json` at the top of the folder (all keys
-optional): {"name": short name shown on the home page, "zh_dir": folder of the Chinese files (default
-"zh"), "tex_dir": folder of the English section files (default "sections")}. The paper's title is the
-first "# " line of <zh_dir>/outline.md.
+optional, all paths relative to the paper folder):
+  "name"          short name shown on the home page (default: the folder's name)
+  "zh_dir"        folder of the Chinese files (default "zh")
+  "overleaf_dir"  the subfolder that is the copy of the Overleaf project (default "": the paper folder
+                  itself is the copy). Overleaf sync and the LaTeX page work inside it and nowhere else,
+                  so with a subfolder nothing beside it can ever be sent to Overleaf.
+  "tex_dir"       folder of the English section files (default "sections" inside the Overleaf copy)
+  "notes_dir"     folder of Markdown notes shown on the notes page (default "notes")
+The paper's title is the first "# " line of <zh_dir>/outline.md.
 """
 from __future__ import annotations
 
@@ -55,8 +61,20 @@ def settings(folder: Path) -> dict:
         s = {}
     s.setdefault("name", folder.name)
     s.setdefault("zh_dir", "zh")
-    s.setdefault("tex_dir", "sections")
+    od = str(s.get("overleaf_dir") or "").replace("\\", "/").strip("/")
+    if od == "." or any(part in ("", ".", "..") for part in od.split("/")):
+        od = ""                                         # the paper folder itself; never a path out of it
+    s["overleaf_dir"] = od
+    s.setdefault("tex_dir", f"{od}/sections" if od else "sections")
+    s.setdefault("notes_dir", "notes")
     return s
+
+
+def overleaf_root(paper: dict) -> Path:
+    """The folder that is the copy of the Overleaf project: the paper folder itself, or its
+    "overleaf_dir" subfolder."""
+    root = Path(paper["path"])
+    return root / paper["overleaf_dir"] if paper.get("overleaf_dir") else root
 
 
 def _slug(name: str, taken: set[str]) -> str:
@@ -72,7 +90,8 @@ def papers() -> list[dict]:
     out, taken = [], set()
     for p in _load_paths():
         folder = Path(p)
-        s = settings(folder) if folder.is_dir() else {"name": folder.name, "zh_dir": "zh", "tex_dir": "sections"}
+        s = settings(folder) if folder.is_dir() else {"name": folder.name, "zh_dir": "zh", "tex_dir": "sections",
+                                                      "overleaf_dir": "", "notes_dir": "notes"}
         pid = _slug(folder.name, taken)
         taken.add(pid)
         title = ""
@@ -83,7 +102,8 @@ def papers() -> list[dict]:
                     title = line[2:].strip()
                     break
         out.append({"id": pid, "path": str(folder), "name": s["name"], "title": title,
-                    "zh_dir": s["zh_dir"], "tex_dir": s["tex_dir"], "exists": folder.is_dir()})
+                    "zh_dir": s["zh_dir"], "tex_dir": s["tex_dir"], "overleaf_dir": s["overleaf_dir"],
+                    "notes_dir": s["notes_dir"], "exists": folder.is_dir()})
     return out
 
 
